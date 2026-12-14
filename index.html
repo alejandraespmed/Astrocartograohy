@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Astrocartography Explorer</title>
+  <style>
+    :root { --bg: #0b1020; --panel: #141b33; --text: #e6ecff; --muted: #8b98bd; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg); color: var(--text);
+      display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+    }
+    header {
+      background: var(--panel); padding: 10px 16px;
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+      border-bottom: 1px solid #242f52; font-size: 14px;
+    }
+    label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; }
+    input, select, button {
+      background: #0d1326; color: var(--text); border: 1px solid #2c3963;
+      border-radius: 6px; padding: 6px 10px; font-size: 13px;
+    }
+    button { background: #3b5bdb; border-color: #4c6ef5; cursor: pointer; font-weight: 600; }
+    button:hover { background: #4c6ef5; }
+    #main { position: relative; flex: 1; overflow: hidden; }
+    svg { width: 100%; height: 100%; display: block; cursor: grab; }
+    svg:active { cursor: grabbing; }
+    .country { fill: #19223f; stroke: #2b3863; stroke-width: 0.6px; vector-effect: non-scaling-stroke; }
+    .graticule { fill: none; stroke: #ffffff10; stroke-width: 0.6px; vector-effect: non-scaling-stroke; }
+    .sphere { fill: #090d1a; stroke: #2b3863; stroke-width: 1px; }
+    .astro-line {
+      fill: none; stroke-width: 1.6px; vector-effect: non-scaling-stroke;
+      opacity: 0.85; transition: opacity 0.15s, stroke-width 0.15s;
+    }
+    .astro-line:hover { opacity: 1; stroke-width: 3px; }
+    .astro-line.dashed { stroke-dasharray: 5 3; }
+    #tooltip {
+      position: absolute; pointer-events: none; display: none;
+      background: rgba(12, 17, 34, 0.94); border: 1px solid #3c4d82;
+      padding: 6px 10px; border-radius: 6px; font-size: 12px;
+    }
+    #legend {
+      position: absolute; bottom: 12px; left: 12px;
+      background: rgba(20, 27, 51, 0.9); border: 1px solid #242f52;
+      padding: 8px 12px; border-radius: 8px; font-size: 12px;
+      display: flex; flex-wrap: wrap; gap: 10px; max-width: 90%;
+    }
+    .legend-item { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+    .legend-item.off { opacity: 0.35; text-decoration: line-through; }
+    .swatch { width: 10px; height: 10px; border-radius: 50%; }
+  </style>
+</head>
+<body>
+  <header>
+    <label>Birth Date (UTC)
+      <input type="date" id="dateInput" value="1995-06-15" />
+    </label>
+    <label>Birth Time (UTC)
+      <input type="time" id="timeInput" value="14:30" step="60" />
+    </label>
+    <label>Projection
+      <select id="projSelect">
+        <option value="natural">Natural Earth</option>
+        <option value="equirect">Equirectangular</option>
+        <option value="globe">3D Globe (Orthographic)</option>
+      </select>
+    </label>
+    <button id="renderBtn">Calculate Map</button>
+    <span style="color: var(--muted); font-size: 12px;">
+      Solid = AC / MC &nbsp;|&nbsp; Dashed = DC / IC &nbsp;|&nbsp; Scroll to zoom, drag to pan/rotate
+    </span>
+  </header>
+
+  <div id="main">
+    <svg id="map"></svg>
+    <div id="tooltip"></div>
+    <div id="legend"></div>
+  </div>
+
+  <!-- Libraries via jsDelivr CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/astronomy-engine@2.1.19/astronomy.browser.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+
+  <script>
+    const PLANETS = [
+      { name: "Sun",     symbol: "☉", color: "#ffd43b" },
+      { name: "Moon",    symbol: "☽", color: "#ced4da" },
+      { name: "Mercury", symbol: "☿", color: "#74c0fc" },
+      { name: "Venus",   symbol: "♀", color: "#f783ac" },
+      { name: "Mars",    symbol: "♂", color: "#ff6b6b" },
+      { name: "Jupiter", symbol: "♃", color: "#ffa94d" },
+      { name: "Saturn",  symbol: "♄", color: "#a9e34b" },
+      { name: "Uranus",  symbol: "♅", color: "#3bc9db" },
+      { name: "Neptune", symbol: "♆", color: "#9775fa" },
+      { name: "Pluto",   symbol: "♇", color: "#e599f7" }
+    ];
+    const hiddenPlanets = new Set();
+
+    const wrapLon = (lon) => ((lon + 180) % 360 + 360) % 360 - 180;
+
+    function computeAstroLines(utcDate) {
+      const time = new Astronomy.AstroTime(utcDate);
+      const gastDeg = Astronomy.SiderealTime(time) * 15;
+      const rotEQJtoEQD = Astronomy.Rotation_EQJ_EQD(time);
+      const features = [];
+
+      for (const p of PLANETS) {
+        if (hiddenPlanets.has(p.name)) continue;
+
+        // Geocentric True Equator of Date (In Mundo)
+        const vecEQJ = Astronomy.GeoVector(p.name, time, true);
+        const vecEQD = Astronomy.RotateVector(rotEQJtoEQD, vecEQJ);
+        const eq = Astronomy.EquatorFromVector(vecEQD);
+
+        const raDeg = eq.ra * 15;
+        const decDeg = eq.dec;
+        const decRad = decDeg * Math.PI / 180;
+
+        // 1. MC & IC Meridians
+        const lonMC = wrapLon(raDeg - gastDeg);
+        const lonIC = wrapLon(lonMC + 180);
+
+        const mcCoords = [], icCoords = [];
+        for (let lat = -85; lat <= 85; lat += 5) {
+          mcCoords.push([lonMC, lat]);
+          icCoords.push([lonIC, lat]);
+        }
+        features.push({
+          type: "Feature",
+          properties: { planet: p.name, symbol: p.symbol, angle: "MC", color: p.color, dashed: false },
+          geometry: { type: "LineString", coordinates: mcCoords }
+        });
+        features.push({
+          type: "Feature",
+          properties: { planet: p.name, symbol: p.symbol, angle: "IC", color: p.color, dashed: true },
+          geometry: { type: "LineString", coordinates: icCoords }
+        });
+
+        // 2. AC & DC Horizon Curves
+        const maxLat = 90 - Math.abs(decDeg);
+        if (maxLat > 0.01) {
+          const acCoords = [], dcCoords = [];
+          const steps = 180;
+          for (let i = 0; i <= steps; i++) {
+            const t = -Math.PI / 2 + (Math.PI * i) / steps;
+            const lat = maxLat * Math.sin(t);
+            const latRad = lat * Math.PI / 180;
+            const cosH = Math.max(-1, Math.min(1, -Math.tan(latRad) * Math.tan(decRad)));
+            const H0Deg = Math.acos(cosH) * 180 / Math.PI;
+
+            acCoords.push([wrapLon(raDeg - gastDeg - H0Deg), lat]);
+            dcCoords.push([wrapLon(raDeg - gastDeg + H0Deg), lat]);
+          }
+          features.push({
+            type: "Feature",
+            properties: { planet: p.name, symbol: p.symbol, angle: "AC", color: p.color, dashed: false },
+            geometry: { type: "LineString", coordinates: acCoords }
+          });
+          features.push({
+            type: "Feature",
+            properties: { planet: p.name, symbol: p.symbol, angle: "DC", color: p.color, dashed: true },
+            geometry: { type: "LineString", coordinates: dcCoords }
+          });
+        }
+      }
+      return features;
+    }
+
+    // D3 Map Setup
+    const svg = d3.select("#map");
+    const rootG = svg.append("g");
+    const spherePath = rootG.append("path").datum({ type: "Sphere" }).attr("class", "sphere");
+    const gratPath = rootG.append("path").datum(d3.geoGraticule10()).attr("class", "graticule");
+    const countriesG = rootG.append("g");
+    const linesG = rootG.append("g");
+    const tooltip = d3.select("#tooltip");
+
+    let worldFeatures = null;
+    let projection = d3.geoNaturalEarth1();
+    let pathGen = d3.geoPath(projection);
+    let globeRotate = [0, -20];
+
+    function updateProjection() {
+      const { width, height } = svg.node().getBoundingClientRect();
+      const mode = document.getElementById("projSelect").value;
+      rootG.attr("transform", null);
+      svg.call(zoom.transform, d3.zoomIdentity);
+
+      if (mode === "equirect") {
+        projection = d3.geoEquirectangular().fitSize([width, height], { type: "Sphere" });
+      } else if (mode === "globe") {
+        projection = d3.geoOrthographic()
+          .fitExtent([[20, 20], [width - 20, height - 20]], { type: "Sphere" })
+          .rotate(globeRotate);
+      } else {
+        projection = d3.geoNaturalEarth1().fitSize([width, height], { type: "Sphere" });
+      }
+      pathGen = d3.geoPath(projection);
+      redrawAll();
+    }
+
+    function redrawAll() {
+      spherePath.attr("d", pathGen);
+      gratPath.attr("d", pathGen);
+      if (worldFeatures) {
+        countriesG.selectAll("path")
+          .data(worldFeatures)
+          .join("path")
+          .attr("class", "country")
+          .attr("d", pathGen);
+      }
+      renderLines();
+    }
+
+    function renderLines() {
+      const dStr = document.getElementById("dateInput").value;
+      const tStr = document.getElementById("timeInput").value || "12:00";
+      const utcDate = new Date(`${dStr}T${tStr}:00Z`);
+      const features = computeAstroLines(utcDate);
+
+      linesG.selectAll("path")
+        .data(features, d => `${d.properties.planet}-${d.properties.angle}`)
+        .join("path")
+        .attr("class", d => `astro-line ${d.properties.dashed ? "dashed" : ""}`)
+        .attr("stroke", d => d.properties.color)
+        .attr("d", pathGen)
+        .on("mousemove", (event, d) => {
+          const [mx, my] = d3.pointer(event, document.getElementById("main"));
+          tooltip
+            .style("display", "block")
+            .style("left", `${mx + 12}px`)
+            .style("top", `${my + 12}px`)
+            .html(`<strong>${d.properties.symbol} ${d.properties.planet} ${d.properties.angle}</strong>`);
+        })
+        .on("mouseleave", () => tooltip.style("display", "none"));
+    }
+
+    // Pan/Zoom (rotates globe in Orthographic mode, zooms/pans in 2D)
+    const zoom = d3.zoom().scaleExtent([1, 14]).on("zoom", (event) => {
+      if (document.getElementById("projSelect").value === "globe") {
+        if (event.sourceEvent && event.sourceEvent.type === "mousemove") {
+          globeRotate[0] += event.sourceEvent.movementX * 0.4;
+          globeRotate[1] = Math.max(-85, Math.min(85, globeRotate[1] - event.sourceEvent.movementY * 0.4));
+          projection.rotate(globeRotate);
+          redrawAll();
+        }
+      } else {
+        rootG.attr("transform", event.transform);
+      }
+    });
+    svg.call(zoom);
+
+    // Legend toggles
+    const legend = d3.select("#legend");
+    for (const p of PLANETS) {
+      const item = legend.append("div").attr("class", "legend-item");
+      item.append("span").attr("class", "swatch").style("background", p.color);
+      item.append("span").text(`${p.symbol} ${p.name}`);
+      item.on("click", () => {
+        if (hiddenPlanets.has(p.name)) hiddenPlanets.delete(p.name);
+        else hiddenPlanets.add(p.name);
+        item.classed("off", hiddenPlanets.has(p.name));
+        renderLines();
+      });
+    }
+
+    // Load TopoJSON world map & initialize
+    d3.json("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json").then(world => {
+      worldFeatures = topojson.feature(world, world.objects.countries).features;
+      updateProjection();
+    });
+
+    document.getElementById("renderBtn").addEventListener("click", renderLines);
+    document.getElementById("projSelect").addEventListener("change", updateProjection);
+    window.addEventListener("resize", updateProjection);
+  </script>
+</body>
+</html>
