@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Astrocartography Explorer</title>
   <style>
-    :root { --bg: #0b1020; --panel: #141b33; --text: #e6ecff; --muted: #8b98bd; }
+    :root { --bg: #0b1020; --panel: #141b33; --text: #e6ecff; --muted: #8b98bd; --accent: #4c6ef5; }
     * { box-sizing: border-box; }
     body {
       margin: 0; font-family: system-ui, -apple-system, sans-serif;
@@ -14,16 +14,35 @@
     }
     header {
       background: var(--panel); padding: 10px 16px;
-      display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
-      border-bottom: 1px solid #242f52; font-size: 14px;
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end;
+      border-bottom: 1px solid #242f52; font-size: 13px; z-index: 10;
     }
-    label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; }
+    label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 11px; }
     input, select, button {
       background: #0d1326; color: var(--text); border: 1px solid #2c3963;
-      border-radius: 6px; padding: 6px 10px; font-size: 13px;
+      border-radius: 6px; padding: 6px 10px; font-size: 13px; height: 34px;
     }
-    button { background: #3b5bdb; border-color: #4c6ef5; cursor: pointer; font-weight: 600; }
-    button:hover { background: #4c6ef5; }
+    button { background: #3b5bdb; border-color: var(--accent); cursor: pointer; font-weight: 600; }
+    button:hover { background: var(--accent); }
+    .place-wrap { position: relative; min-width: 240px; }
+    .place-row { display: flex; gap: 6px; }
+    .place-row input { flex: 1; }
+    #placeResults {
+      position: absolute; top: 100%; left: 0; right: 0; margin-top: 4px;
+      background: #10172e; border: 1px solid #35457a; border-radius: 6px;
+      max-height: 220px; overflow-y: auto; display: none; z-index: 30;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    }
+    .place-option {
+      padding: 8px 10px; cursor: pointer; border-bottom: 1px solid #1e2849; font-size: 12px;
+    }
+    .place-option:hover { background: #1e294d; }
+    .place-option small { display: block; color: var(--muted); font-size: 11px; }
+    #utcBadge {
+      color: #a5b4fc; font-size: 12px; padding: 6px 10px;
+      background: #0d1326; border: 1px solid #242f52; border-radius: 6px;
+      line-height: 20px;
+    }
     #main { position: relative; flex: 1; overflow: hidden; }
     svg { width: 100%; height: 100%; display: block; cursor: grab; }
     svg:active { cursor: grabbing; }
@@ -32,20 +51,29 @@
     .sphere { fill: #090d1a; stroke: #2b3863; stroke-width: 1px; }
     .astro-line {
       fill: none; stroke-width: 1.6px; vector-effect: non-scaling-stroke;
-      opacity: 0.85; transition: opacity 0.15s, stroke-width 0.15s;
+      opacity: 0.85; pointer-events: none; transition: opacity 0.12s, stroke-width 0.12s;
     }
-    .astro-line:hover { opacity: 1; stroke-width: 3px; }
     .astro-line.dashed { stroke-dasharray: 5 3; }
+    .astro-line.active { opacity: 1; stroke-width: 3.4px; }
+    .astro-hit {
+      fill: none; stroke: transparent; stroke-width: 14px;
+      vector-effect: non-scaling-stroke; cursor: pointer;
+    }
+    .birth-pin { fill: #ff4d6d; stroke: #fff; stroke-width: 1.5px; }
     #tooltip {
       position: absolute; pointer-events: none; display: none;
-      background: rgba(12, 17, 34, 0.94); border: 1px solid #3c4d82;
-      padding: 6px 10px; border-radius: 6px; font-size: 12px;
+      background: rgba(11, 16, 32, 0.96); border: 1px solid #415491;
+      padding: 10px 12px; border-radius: 8px; font-size: 12px;
+      max-width: 290px; line-height: 1.45; box-shadow: 0 8px 24px rgba(0,0,0,0.5);
     }
+    #tooltip .tt-title { font-size: 13px; font-weight: 700; margin-bottom: 2px; }
+    #tooltip .tt-theme { font-size: 11px; color: #a5b4fc; margin-bottom: 6px; font-weight: 600; }
+    #tooltip .tt-desc { color: #d7e0ff; }
     #legend {
       position: absolute; bottom: 12px; left: 12px;
-      background: rgba(20, 27, 51, 0.9); border: 1px solid #242f52;
+      background: rgba(20, 27, 51, 0.92); border: 1px solid #242f52;
       padding: 8px 12px; border-radius: 8px; font-size: 12px;
-      display: flex; flex-wrap: wrap; gap: 10px; max-width: 90%;
+      display: flex; flex-wrap: wrap; gap: 10px; max-width: 92%;
     }
     .legend-item { display: flex; align-items: center; gap: 5px; cursor: pointer; }
     .legend-item.off { opacity: 0.35; text-decoration: line-through; }
@@ -54,23 +82,31 @@
 </head>
 <body>
   <header>
-    <label>Birth Date (UTC)
+    <div class="place-wrap">
+      <label>Place of Birth
+        <div class="place-row">
+          <input type="text" id="placeInput" value="Dublin, Ireland" placeholder="Search city..." />
+          <button type="button" id="searchPlaceBtn">Find</button>
+        </div>
+      </label>
+      <div id="placeResults"></div>
+    </div>
+
+    <label>Birth Date (Local)
       <input type="date" id="dateInput" value="1995-06-15" />
     </label>
-    <label>Birth Time (UTC)
+    <label>Birth Time (Local)
       <input type="time" id="timeInput" value="14:30" step="60" />
     </label>
     <label>Projection
       <select id="projSelect">
         <option value="natural">Natural Earth</option>
         <option value="equirect">Equirectangular</option>
-        <option value="globe">3D Globe (Orthographic)</option>
+        <option value="globe">3D Globe</option>
       </select>
     </label>
     <button id="renderBtn">Calculate Map</button>
-    <span style="color: var(--muted); font-size: 12px;">
-      Solid = AC / MC &nbsp;|&nbsp; Dashed = DC / IC &nbsp;|&nbsp; Scroll to zoom, drag to pan/rotate
-    </span>
+    <div id="utcBadge">Calculating...</div>
   </header>
 
   <div id="main">
@@ -81,6 +117,7 @@
 
   <!-- Libraries via jsDelivr CDN -->
   <script src="https://cdn.jsdelivr.net/npm/astronomy-engine@2.1.19/astronomy.browser.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/luxon@3/build/global/luxon.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
 
@@ -97,9 +134,79 @@
       { name: "Neptune", symbol: "♆", color: "#9775fa" },
       { name: "Pluto",   symbol: "♇", color: "#e599f7" }
     ];
-    const hiddenPlanets = new Set();
 
+    const LINE_MEANINGS = {
+      "Sun-AC":     { theme: "Vitality, Confidence & Visibility", desc: "Encourages stepping into the spotlight with authentic self-expression, strong energy, and natural leadership." },
+      "Sun-DC":     { theme: "Radiant Partnerships", desc: "Attracts warm, influential, or creative partners and collaborators; you shine brightest through one-on-one connections." },
+      "Sun-MC":     { theme: "Career Recognition & Authority", desc: "A prime zone for public success, leadership, and being seen and rewarded for your talents and ambition." },
+      "Sun-IC":     { theme: "Home, Pride & Inner Grounding", desc: "Fosters a deep sense of belonging, personal pride in your home life, and strong roots." },
+
+      "Moon-AC":    { theme: "Sensitivity & Gut Instinct", desc: "Heightens emotional awareness, intuition, and empathy; you live more closely connected to your feelings and rhythms." },
+      "Moon-DC":    { theme: "Nurturing & Emotional Bonds", desc: "Draws caring, emotionally intimate relationships and a strong desire to care for or be cared for by others." },
+      "Moon-MC":    { theme: "Public Empathy & Care Work", desc: "Aligns public reputation with nurturing, hospitality, psychology, or community-focused work—moods can shape career shifts." },
+      "Moon-IC":    { theme: "Sanctuary & Belonging", desc: "One of the strongest 'feels like home' lines, bringing emotional comfort, domestic warmth, and deep ancestral resonance." },
+
+      "Mercury-AC": { theme: "Curiosity, Wit & Learning", desc: "Sharpens communication, adaptability, and mental agility; great for studying, networking, and short travels." },
+      "Mercury-DC": { theme: "Meeting of Minds", desc: "Attracts talkative, intellectually stimulating partners, lively debates, and collaborative brainstorming." },
+      "Mercury-MC": { theme: "Writing, Media & Commerce", desc: "Supports careers in writing, teaching, speaking, tech, marketing, or trade where quick ideas gain traction." },
+      "Mercury-IC": { theme: "Active Mind at Home", desc: "Ideal for remote study, writing from a home office, or staying mentally engaged with local community." },
+
+      "Venus-AC":   { theme: "Charm, Beauty & Ease", desc: "Enhances personal magnetism, aesthetic appreciation, social grace, and an overall smoother, more enjoyable daily flow." },
+      "Venus-DC":   { theme: "Romance & Harmony", desc: "The classic love and partnership line—encourages affection, artistic collaboration, diplomacy, and warm social circles." },
+      "Venus-MC":   { theme: "Creative Success & Popularity", desc: "Favors careers in art, design, beauty, diplomacy, or finance, bringing goodwill and likability in public life." },
+      "Venus-IC":   { theme: "Peaceful Home & Comfort", desc: "Brings harmony to family life, a love of decorating or entertaining at home, and gentle emotional comfort." },
+
+      "Mars-AC":    { theme: "Drive, Courage & Intensity", desc: "Boosts physical energy, boldness, and initiative; great for action and athletics, though patience can run thin." },
+      "Mars-DC":    { theme: "Passion & Friction", desc: "Brings high-chemistry attraction and dynamic partnerships, alongside a need to manage impatience or competition." },
+      "Mars-MC":    { theme: "Ambition & Entrepreneurship", desc: "Fuels competitive drive, decisive action, and pioneering career pushes—you are motivated to conquer goals." },
+      "Mars-IC":    { theme: "Restless Energy at Home", desc: "Spurs home projects, renovations, or physical outlets; domestic life feels active and fast-paced." },
+
+      "Jupiter-AC": { theme: "Optimism, Luck & Expansion", desc: "Brings generosity, confidence, open doors, and a welcoming atmosphere where personal growth comes more easily." },
+      "Jupiter-DC": { theme: "Beneficial Alliances", desc: "Attracts generous partners, mentors, clients, and expansive cultural or philosophical connections." },
+      "Jupiter-MC": { theme: "Career Growth & Prestige", desc: "One of the luckiest lines for big opportunities, promotion, publishing, higher education, and wide reach." },
+      "Jupiter-IC": { theme: "Abundance & Generous Roots", desc: "Creates a spacious, hospitable, and optimistic home environment with strong inner faith." },
+
+      "Saturn-AC":  { theme: "Discipline & Self-Mastery", desc: "Calls for maturity, structure, and patience; life feels serious here, rewarding steady, long-term effort." },
+      "Saturn-DC":  { theme: "Committed, Serious Bonds", desc: "Tests relationships for durability, favoring loyal, long-term commitments or structured business contracts." },
+      "Saturn-MC":  { theme: "Hard Work & Lasting Authority", desc: "A demanding climb that builds real, enduring mastery, professional respect, and institutional authority." },
+      "Saturn-IC":  { theme: "Foundations & Responsibility", desc: "Emphasizes quiet solitude, duty toward home or family, and laying down solid, permanent roots." },
+
+      "Uranus-AC":  { theme: "Reinvention & Freedom", desc: "Sparks sudden personal awakenings, eccentricity, independence, and breaking out of old routines." },
+      "Uranus-DC":  { theme: "Unconventional Connections", desc: "Attracts exciting, independent, or unusual people; relationships thrive on space and spontaneity." },
+      "Uranus-MC":  { theme: "Innovation & Career Disruption", desc: "Ideal for tech, progressive fields, or sudden pivots away from conventional career paths." },
+      "Uranus-IC":  { theme: "Unsettled or Alternative Roots", desc: "Often brings unexpected moves, non-traditional living setups, and a strong need for personal freedom at home." },
+
+      "Neptune-AC": { theme: "Imagination & Spiritual Aura", desc: "Deepens artistic sensitivity, compassion, and intuition—just keep clear practical boundaries." },
+      "Neptune-DC": { theme: "Soulful Romance & Idealism", desc: "Draws deeply empathetic, spiritual, or creative bonds; watch for projecting ideals onto others." },
+      "Neptune-MC": { theme: "Art, Film, Healing & Vision", desc: "Supports music, cinema, photography, spirituality, or charitable work where inspiration guides your reputation." },
+      "Neptune-IC": { theme: "Dreamy Retreat", desc: "Creates a quiet, imaginative sanctuary (often near water), ideal for rest, art, and spiritual reflection." },
+
+      "Pluto-AC":   { theme: "Deep Transformation & Power", desc: "Catalyzes profound personal rebirth, resilience, and magnetic intensity—nothing stays superficial here." },
+      "Pluto-DC":   { theme: "All-or-Nothing Relationships", desc: "Brings deeply transformative, intense encounters that challenge you to grow through trust and power dynamics." },
+      "Pluto-MC":   { theme: "Influence & Career Reinvention", desc: "Drives major professional transformation, strategic influence, and deep investigation or leadership." },
+      "Pluto-IC":   { theme: "Ancestral Healing & Depth", desc: "Uncovers hidden emotional patterns and encourages profound inner renewal in your private life." }
+    };
+
+    // Default birthplace (Dublin, Ireland)
+    let selectedPlace = {
+      name: "Dublin, Ireland",
+      lat: 53.33306,
+      lon: -6.24889,
+      timezone: "Europe/Dublin"
+    };
+
+    const hiddenPlanets = new Set();
     const wrapLon = (lon) => ((lon + 180) % 360 + 360) % 360 - 180;
+
+    function getBirthUtcDate() {
+      const dStr = document.getElementById("dateInput").value;
+      const tStr = document.getElementById("timeInput").value || "12:00";
+      const dt = luxon.DateTime.fromISO(`${dStr}T${tStr}`, { zone: selectedPlace.timezone });
+      const utc = dt.toUTC();
+      document.getElementById("utcBadge").textContent =
+        `→ ${utc.toFormat("yyyy-MM-dd HH:mm")} UTC (${dt.toFormat("ZZZZ, 'UTC'ZZ")})`;
+      return dt.toJSDate();
+    }
 
     function computeAstroLines(utcDate) {
       const time = new Astronomy.AstroTime(utcDate);
@@ -110,7 +217,6 @@
       for (const p of PLANETS) {
         if (hiddenPlanets.has(p.name)) continue;
 
-        // Geocentric True Equator of Date (In Mundo)
         const vecEQJ = Astronomy.GeoVector(p.name, time, true);
         const vecEQD = Astronomy.RotateVector(rotEQJtoEQD, vecEQJ);
         const eq = Astronomy.EquatorFromVector(vecEQD);
@@ -119,10 +225,9 @@
         const decDeg = eq.dec;
         const decRad = decDeg * Math.PI / 180;
 
-        // 1. MC & IC Meridians
+        // MC & IC Meridians
         const lonMC = wrapLon(raDeg - gastDeg);
         const lonIC = wrapLon(lonMC + 180);
-
         const mcCoords = [], icCoords = [];
         for (let lat = -85; lat <= 85; lat += 5) {
           mcCoords.push([lonMC, lat]);
@@ -139,7 +244,7 @@
           geometry: { type: "LineString", coordinates: icCoords }
         });
 
-        // 2. AC & DC Horizon Curves
+        // AC & DC Horizon Curves
         const maxLat = 90 - Math.abs(decDeg);
         if (maxLat > 0.01) {
           const acCoords = [], dcCoords = [];
@@ -150,7 +255,6 @@
             const latRad = lat * Math.PI / 180;
             const cosH = Math.max(-1, Math.min(1, -Math.tan(latRad) * Math.tan(decRad)));
             const H0Deg = Math.acos(cosH) * 180 / Math.PI;
-
             acCoords.push([wrapLon(raDeg - gastDeg - H0Deg), lat]);
             dcCoords.push([wrapLon(raDeg - gastDeg + H0Deg), lat]);
           }
@@ -176,6 +280,8 @@
     const gratPath = rootG.append("path").datum(d3.geoGraticule10()).attr("class", "graticule");
     const countriesG = rootG.append("g");
     const linesG = rootG.append("g");
+    const hitsG = rootG.append("g");
+    const pinG = rootG.append("g");
     const tooltip = d3.select("#tooltip");
 
     let worldFeatures = null;
@@ -216,29 +322,116 @@
     }
 
     function renderLines() {
-      const dStr = document.getElementById("dateInput").value;
-      const tStr = document.getElementById("timeInput").value || "12:00";
-      const utcDate = new Date(`${dStr}T${tStr}:00Z`);
+      const utcDate = getBirthUtcDate();
       const features = computeAstroLines(utcDate);
+      const keyFn = d => `${d.properties.planet}-${d.properties.angle}`;
 
+      // Visible lines
       linesG.selectAll("path")
-        .data(features, d => `${d.properties.planet}-${d.properties.angle}`)
+        .data(features, keyFn)
         .join("path")
         .attr("class", d => `astro-line ${d.properties.dashed ? "dashed" : ""}`)
+        .attr("data-key", keyFn)
         .attr("stroke", d => d.properties.color)
+        .attr("d", pathGen);
+
+      // Wide transparent hit-target paths for effortless hovering
+      hitsG.selectAll("path")
+        .data(features, keyFn)
+        .join("path")
+        .attr("class", "astro-hit")
         .attr("d", pathGen)
         .on("mousemove", (event, d) => {
+          const key = keyFn(d);
+          linesG.selectAll("path").classed("active", l => keyFn(l) === key);
+
+          const info = LINE_MEANINGS[key] || { theme: "", desc: "" };
+          const mainEl = document.getElementById("main");
+          const [mx, my] = d3.pointer(event, mainEl);
+
+          tooltip
+            .style("display", "block")
+            .html(`
+              <div class="tt-title" style="color:${d.properties.color}">
+                ${d.properties.symbol} ${d.properties.planet} ${d.properties.angle}
+              </div>
+              <div class="tt-theme">${info.theme}</div>
+              <div class="tt-desc">${info.desc}</div>
+            `);
+
+          // Keep tooltip inside viewport bounds
+          const ttRect = tooltip.node().getBoundingClientRect();
+          const left = Math.min(mx + 14, mainEl.clientWidth - ttRect.width - 12);
+          const top = Math.min(my + 14, mainEl.clientHeight - ttRect.height - 12);
+          tooltip.style("left", `${Math.max(8, left)}px`).style("top", `${Math.max(8, top)}px`);
+        })
+        .on("mouseleave", () => {
+          linesG.selectAll("path").classed("active", false);
+          tooltip.style("display", "none");
+        });
+
+      // Birthplace marker (hidden automatically on back side of 3D globe)
+      const birthGeo = { type: "Point", coordinates: [selectedPlace.lon, selectedPlace.lat] };
+      pinG.selectAll("path")
+        .data([birthGeo])
+        .join("path")
+        .attr("class", "birth-pin")
+        .attr("d", pathGen.pointRadius(5))
+        .on("mousemove", (event) => {
           const [mx, my] = d3.pointer(event, document.getElementById("main"));
           tooltip
             .style("display", "block")
             .style("left", `${mx + 12}px`)
             .style("top", `${my + 12}px`)
-            .html(`<strong>${d.properties.symbol} ${d.properties.planet} ${d.properties.angle}</strong>`);
+            .html(`<div class="tt-title">Birthplace</div><div class="tt-desc">${selectedPlace.name}<br/>(${selectedPlace.timezone})</div>`);
         })
         .on("mouseleave", () => tooltip.style("display", "none"));
     }
 
-    // Pan/Zoom (rotates globe in Orthographic mode, zooms/pans in 2D)
+    // Place of Birth Search (Open-Meteo Geocoding API)
+    const placeResultsEl = document.getElementById("placeResults");
+    async function searchPlaces() {
+      const q = document.getElementById("placeInput").value.trim();
+      if (q.length < 2) return;
+      placeResultsEl.innerHTML = `<div class="place-option">Searching...</div>`;
+      placeResultsEl.style.display = "block";
+
+      try {
+        const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`);
+        const data = await res.json();
+        if (!data.results || data.results.length === 0) {
+          placeResultsEl.innerHTML = `<div class="place-option">No places found.</div>`;
+          return;
+        }
+        placeResultsEl.innerHTML = "";
+        for (const r of data.results) {
+          if (!r.timezone) continue;
+          const label = [r.name, r.admin1, r.country].filter(Boolean).join(", ");
+          const div = document.createElement("div");
+          div.className = "place-option";
+          div.innerHTML = `${label}<small>${r.timezone} • ${r.latitude.toFixed(2)}°, ${r.longitude.toFixed(2)}°</small>`;
+          div.onclick = () => {
+            selectedPlace = { name: label, lat: r.latitude, lon: r.longitude, timezone: r.timezone };
+            document.getElementById("placeInput").value = label;
+            placeResultsEl.style.display = "none";
+            renderLines();
+          };
+          placeResultsEl.appendChild(div);
+        }
+      } catch {
+        placeResultsEl.innerHTML = `<div class="place-option">Lookup failed. Check connection.</div>`;
+      }
+    }
+
+    document.getElementById("searchPlaceBtn").addEventListener("click", searchPlaces);
+    document.getElementById("placeInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") searchPlaces();
+    });
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".place-wrap")) placeResultsEl.style.display = "none";
+    });
+
+    // Zoom & Pan
     const zoom = d3.zoom().scaleExtent([1, 14]).on("zoom", (event) => {
       if (document.getElementById("projSelect").value === "globe") {
         if (event.sourceEvent && event.sourceEvent.type === "mousemove") {
@@ -267,7 +460,6 @@
       });
     }
 
-    // Load TopoJSON world map & initialize
     d3.json("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json").then(world => {
       worldFeatures = topojson.feature(world, world.objects.countries).features;
       updateProjection();
